@@ -41,6 +41,19 @@ chrome.commands.onCommand.addListener(async (command) => {
       });
     }
   }
+
+  if (command === 'toggle-inspect') {
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    if (tab?.id) {
+      chrome.tabs.sendMessage(tab.id, { type: 'TOGGLE_INSPECT' }).catch(() => {
+        injectContentScript(tab.id).then(() => {
+          setTimeout(() => {
+            chrome.tabs.sendMessage(tab.id, { type: 'TOGGLE_INSPECT' }).catch(() => {});
+          }, 500);
+        });
+      });
+    }
+  }
 });
 
 // ── Context menu handler ─────────────────────────────────────────────

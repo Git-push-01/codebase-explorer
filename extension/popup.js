@@ -7,6 +7,10 @@ const serverInput = document.getElementById('server-url');
 const saveBtn = document.getElementById('save-btn');
 const toggleBtn = document.getElementById('toggle-btn');
 const panelBtn = document.getElementById('panel-btn');
+const inspectBtn = document.getElementById('inspect-btn');
+const repoOwnerInput = document.getElementById('repo-owner');
+const repoNameInput = document.getElementById('repo-name');
+const repoSaveBtn = document.getElementById('repo-save');
 const statusDot = document.getElementById('status-dot');
 const statusText = document.getElementById('status-text');
 const statsSection = document.getElementById('stats-section');
@@ -116,4 +120,45 @@ panelBtn.addEventListener('click', async () => {
       showToast('Side panel not available', 'error');
     });
   }
+});
+
+// ── Inspect Mode ─────────────────────────────────────────────────────
+
+inspectBtn.addEventListener('click', async () => {
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  if (tab?.id) {
+    chrome.tabs.sendMessage(tab.id, { type: 'TOGGLE_INSPECT' }).catch(() => {
+      showToast('Inspect mode not available on this page', 'error');
+    });
+    window.close();
+  }
+});
+
+// ── Repo Config for Inspect ──────────────────────────────────────────
+
+chrome.storage.local.get(['inspectOwner', 'inspectRepo'], (data) => {
+  if (data.inspectOwner) repoOwnerInput.value = data.inspectOwner;
+  if (data.inspectRepo) repoNameInput.value = data.inspectRepo;
+});
+
+repoSaveBtn.addEventListener('click', () => {
+  const owner = repoOwnerInput.value.trim();
+  const repo = repoNameInput.value.trim();
+  if (!owner || !repo) {
+    showToast('Please enter both owner and repo name', 'error');
+    return;
+  }
+  chrome.storage.local.set({ inspectOwner: owner, inspectRepo: repo }, () => {
+    showToast(`Repo set to ${owner}/${repo}`, 'success');
+    // Notify content scripts so they pick up the new repo config
+    chrome.tabs.query({}, (tabs) => {
+      tabs.forEach(tab => {
+        chrome.tabs.sendMessage(tab.id, {
+          type: 'UPDATE_INSPECT_REPO',
+          owner,
+          repo,
+        }).catch(() => {});
+      });
+    });
+  });
 });

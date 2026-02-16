@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Codebase Explorer",
-  "version": "0.2.0",
-  "description": "Overlay for exploring codebase architecture — search components, see ownership, tech stack, Jira tickets, and GitHub info on any page.",
+  "version": "0.3.0",
+  "description": "Overlay + DevTools panel for exploring codebase architecture — hover any element to see its source code from GitHub.",
   "permissions": [
     "sidePanel",
     "storage",
@@ -33,6 +33,7 @@
   "background": {
     "service_worker": "background.js"
   },
+  "devtools_page": "devtools.html",
   "content_scripts": [
     {
       "matches": ["<all_urls>"],
@@ -48,6 +49,13 @@
         "mac": "Command+Shift+K"
       },
       "description": "Toggle the Codebase Explorer search overlay"
+    },
+    "toggle-inspect": {
+      "suggested_key": {
+        "default": "Ctrl+Shift+J",
+        "mac": "Command+Shift+J"
+      },
+      "description": "Toggle inspect mode — hover elements to see source"
     }
   },
   "web_accessible_resources": [

@@ -180,12 +180,23 @@
     </div>
 
     <div class="section">
-      <button id="toggle-btn" class="btn btn-secondary">Toggle Overlay on Page</button>
+      <div class="section-title">Connected Repo (for inspect)</div>
+      <div style="display:flex;gap:4px;margin-bottom:8px">
+        <input id="repo-owner" type="text" placeholder="owner" style="width:45%" />
+        <span style="color:#484f58;align-self:center">/</span>
+        <input id="repo-name" type="text" placeholder="repo" style="width:45%" />
+      </div>
+      <button id="repo-save" class="btn btn-primary" style="margin-bottom:8px">Save Repo</button>
+    </div>
+
+    <div class="section">
+      <button id="inspect-btn" class="btn btn-secondary" style="background:#1f6feb;color:white;border:none">🔍 Start Inspect Mode</button>
+      <button id="toggle-btn" class="btn btn-secondary" style="margin-top:4px">Toggle Search Overlay</button>
       <button id="panel-btn" class="btn btn-secondary" style="margin-top:4px">Open Full Visualizer</button>
     </div>
 
     <div class="hotkey">
-      Press <kbd>⌘</kbd><kbd>⇧</kbd><kbd>K</kbd> on any page to search
+      <kbd>⌘⇧K</kbd> search · <kbd>⌘⇧J</kbd> inspect
     </div>
 
     <script src="popup.js"></script>

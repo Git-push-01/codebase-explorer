@@ -391,6 +391,7 @@
   // ── Listen for messages from background / popup ──────────────────
   chrome.runtime.onMessage.addListener((msg) => {
     if (msg.type === 'TOGGLE_OVERLAY') toggle();
+    if (msg.type === 'TOGGLE_INSPECT') toggleInspectMode();
     if (msg.type === 'UPDATE_CONFIG') {
       serverUrl = msg.serverUrl || serverUrl;
       loadComponents();
@@ -398,8 +399,10 @@
   });
 
   // ── Init ─────────────────────────────────────────────────────────
-  chrome.storage.local.get(['serverUrl'], (result) => {
+  chrome.storage.local.get(['serverUrl', 'inspectOwner', 'inspectRepo'], (result) => {
     serverUrl = result.serverUrl || 'http://localhost:3001';
+    inspectOwner = result.inspectOwner || '';
+    inspectRepo = result.inspectRepo || '';
     loadComponents();
   });
 
@@ -409,4 +412,368 @@
     d.textContent = str || '';
     return d.innerHTML;
   }
+
+  // ====================================================================
+  // INSPECT MODE — hover over any element to see its source code
+  // Toggle: Cmd+Shift+I / Ctrl+Shift+I  (or from popup/background)
+  // ====================================================================
+
+  let inspectActive = false;
+  let inspectOwner = '';
+  let inspectRepo = '';
+  let lastInspectedEl = null;
+  let inspectCache = new Map();
+
+  // Build inspect UI elements
+  const inspectHighlight = document.createElement('div');
+  inspectHighlight.id = 'ce-inspect-highlight';
+  inspectHighlight.style.cssText = `
+    position: fixed; pointer-events: none; z-index: 2147483646;
+    border: 2px solid #58a6ff; background: rgba(88,166,255,0.08);
+    border-radius: 4px; transition: all 0.1s ease-out; display: none;
+  `;
+  shadow.appendChild(inspectHighlight);
+
+  const inspectTooltip = document.createElement('div');
+  inspectTooltip.id = 'ce-inspect-tooltip';
+  shadow.appendChild(inspectTooltip);
+
+  // Add inspect-specific styles
+  const inspectStyles = document.createElement('style');
+  inspectStyles.textContent = `
+    #ce-inspect-tooltip {
+      position: fixed;
+      z-index: 2147483647;
+      max-width: 480px;
+      min-width: 280px;
+      background: #161b22;
+      border: 1px solid #30363d;
+      border-radius: 8px;
+      box-shadow: 0 12px 40px rgba(0,0,0,0.5);
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      color: #e6edf3;
+      font-size: 12px;
+      display: none;
+      overflow: hidden;
+    }
+    #ce-inspect-tooltip.ce-visible { display: block; }
+    .ce-it-header {
+      padding: 8px 12px;
+      background: #1c2128;
+      border-bottom: 1px solid #30363d;
+      display: flex; align-items: center; gap: 8px;
+    }
+    .ce-it-tag {
+      font-family: 'SF Mono', Consolas, monospace;
+      color: #ff7b72;
+      font-size: 12px;
+    }
+    .ce-it-comp {
+      color: #7ee787;
+      font-weight: 700;
+      font-size: 13px;
+    }
+    .ce-it-badge {
+      font-size: 9px;
+      padding: 2px 5px;
+      background: #1a4321;
+      color: #7ee787;
+      border-radius: 3px;
+      text-transform: uppercase;
+      font-weight: 700;
+    }
+    .ce-it-body { padding: 8px 12px; max-height: 300px; overflow-y: auto; }
+    .ce-it-file {
+      display: flex; align-items: center; gap: 6px;
+      margin-bottom: 6px;
+    }
+    .ce-it-filepath {
+      color: #58a6ff; font-family: 'SF Mono', monospace;
+      font-size: 11px; text-decoration: none;
+    }
+    .ce-it-filepath:hover { text-decoration: underline; }
+    .ce-it-code {
+      font-family: 'SF Mono', Consolas, monospace;
+      font-size: 11px; line-height: 1.4;
+      background: #0d1117; border: 1px solid #21262d;
+      border-radius: 4px; padding: 6px 0;
+      overflow-x: auto; max-height: 200px; overflow-y: auto;
+    }
+    .ce-it-line {
+      display: flex; padding: 0 8px; min-height: 16px;
+    }
+    .ce-it-line.ce-hl { background: rgba(126,231,135,0.1); }
+    .ce-it-ln {
+      width: 35px; text-align: right; padding-right: 8px;
+      color: #484f58; user-select: none; flex-shrink: 0;
+      border-right: 1px solid #21262d; margin-right: 8px;
+    }
+    .ce-it-lc { white-space: pre; color: #e6edf3; }
+    .ce-it-loading {
+      text-align: center; padding: 12px; color: #848d97;
+    }
+    .ce-it-footer {
+      padding: 6px 12px;
+      border-top: 1px solid #30363d;
+      font-size: 10px;
+      color: #484f58;
+      text-align: center;
+    }
+    .ce-inspect-banner {
+      position: fixed; top: 0; left: 50%; transform: translateX(-50%);
+      z-index: 2147483647;
+      background: #1f6feb; color: white;
+      padding: 6px 16px;
+      border-radius: 0 0 8px 8px;
+      font-size: 12px; font-weight: 600;
+      font-family: -apple-system, sans-serif;
+      box-shadow: 0 4px 12px rgba(0,0,0,0.3);
+      display: none;
+    }
+    .ce-inspect-banner.ce-visible { display: flex; align-items: center; gap: 8px; }
+    .ce-inspect-banner kbd {
+      font-size: 10px; padding: 1px 4px;
+      background: rgba(255,255,255,0.2); border-radius: 3px;
+    }
+  `;
+  shadow.appendChild(inspectStyles);
+
+  // Banner shown when inspect mode is active
+  const inspectBanner = document.createElement('div');
+  inspectBanner.className = 'ce-inspect-banner';
+  inspectBanner.innerHTML = '🔍 Inspect Mode — hover any element to see source code <kbd>ESC</kbd> to exit';
+  shadow.appendChild(inspectBanner);
+
+  function toggleInspectMode() {
+    if (inspectActive) exitInspectMode();
+    else enterInspectMode();
+  }
+
+  function enterInspectMode() {
+    if (!inspectOwner || !inspectRepo) {
+      // Try loading from storage
+      chrome.storage.local.get(['inspectOwner', 'inspectRepo'], (data) => {
+        inspectOwner = data.inspectOwner || '';
+        inspectRepo = data.inspectRepo || '';
+        if (!inspectOwner || !inspectRepo) {
+          alert('Codebase Explorer: Set owner/repo in the DevTools panel or extension popup first.');
+          return;
+        }
+        doEnterInspect();
+      });
+      return;
+    }
+    doEnterInspect();
+  }
+
+  function doEnterInspect() {
+    inspectActive = true;
+    inspectBanner.classList.add('ce-visible');
+    document.addEventListener('mouseover', onInspectHover, true);
+    document.addEventListener('mouseout', onInspectOut, true);
+    document.addEventListener('click', onInspectClick, true);
+    document.addEventListener('keydown', onInspectKey, true);
+  }
+
+  function exitInspectMode() {
+    inspectActive = false;
+    inspectBanner.classList.remove('ce-visible');
+    inspectHighlight.style.display = 'none';
+    inspectTooltip.classList.remove('ce-visible');
+    document.removeEventListener('mouseover', onInspectHover, true);
+    document.removeEventListener('mouseout', onInspectOut, true);
+    document.removeEventListener('click', onInspectClick, true);
+    document.removeEventListener('keydown', onInspectKey, true);
+    lastInspectedEl = null;
+  }
+
+  function onInspectKey(e) {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      exitInspectMode();
+    }
+  }
+
+  function onInspectOut(e) {
+    // Hide highlight when leaving element
+    if (!e.relatedTarget || e.relatedTarget === HOST) {
+      inspectHighlight.style.display = 'none';
+    }
+  }
+
+  function onInspectClick(e) {
+    // Prevent navigation etc. while inspecting
+    e.preventDefault();
+    e.stopPropagation();
+    // Pin the tooltip
+  }
+
+  let hoverDebounce = null;
+
+  function onInspectHover(e) {
+    const el = e.target;
+    if (!el || el === HOST || HOST.contains(el)) return;
+    if (el === lastInspectedEl) return;
+    lastInspectedEl = el;
+
+    // Draw highlight box
+    const rect = el.getBoundingClientRect();
+    inspectHighlight.style.display = 'block';
+    inspectHighlight.style.top = rect.top + 'px';
+    inspectHighlight.style.left = rect.left + 'px';
+    inspectHighlight.style.width = rect.width + 'px';
+    inspectHighlight.style.height = rect.height + 'px';
+
+    // Debounce the lookup
+    clearTimeout(hoverDebounce);
+    hoverDebounce = setTimeout(() => {
+      lookupElementSource(el, rect);
+    }, 400);
+  }
+
+  async function lookupElementSource(el, rect) {
+    // Extract element info
+    const info = extractElementInfo(el);
+
+    // Position tooltip
+    const tooltipX = Math.min(rect.right + 12, window.innerWidth - 500);
+    const tooltipY = Math.max(8, Math.min(rect.top, window.innerHeight - 350));
+    inspectTooltip.style.left = tooltipX + 'px';
+    inspectTooltip.style.top = tooltipY + 'px';
+
+    // Show loading state
+    inspectTooltip.classList.add('ce-visible');
+    inspectTooltip.innerHTML = `
+      <div class="ce-it-header">
+        ${info.componentName ? `<span class="ce-it-comp">&lt;${escHtml(info.componentName)}&gt;</span>` : ''}
+        <span class="ce-it-tag">&lt;${escHtml(info.tagName)}&gt;</span>
+        ${info.componentName ? '<span class="ce-it-badge">React</span>' : ''}
+      </div>
+      <div class="ce-it-body"><div class="ce-it-loading"><span class="ce-spinner"></span> Searching source…</div></div>
+    `;
+
+    // Check cache
+    const cacheKey = `${info.componentName || ''}|${info.classNames.join(',')}|${info.textContent?.substring(0,20) || ''}`;
+    if (inspectCache.has(cacheKey)) {
+      renderInspectTooltip(info, inspectCache.get(cacheKey));
+      return;
+    }
+
+    // Call API
+    try {
+      const base = serverUrl.replace(/\/$/, '');
+      const res = await fetch(`${base}/api/github/inspect`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          owner: inspectOwner,
+          repo: inspectRepo,
+          componentName: info.componentName,
+          className: info.classNames.join(' '),
+          tagName: info.tagName,
+          textContent: info.textContent,
+        }),
+      });
+      const json = await res.json();
+      const results = json.success ? json.data.results : [];
+      inspectCache.set(cacheKey, results);
+      renderInspectTooltip(info, results);
+    } catch (err) {
+      inspectTooltip.innerHTML = `
+        <div class="ce-it-header">
+          <span class="ce-it-tag">&lt;${escHtml(info.tagName)}&gt;</span>
+        </div>
+        <div class="ce-it-body"><div class="ce-it-loading">⚠️ ${escHtml(err.message)}</div></div>
+      `;
+    }
+  }
+
+  function renderInspectTooltip(info, results) {
+    let header = '<div class="ce-it-header">';
+    if (info.componentName) {
+      header += `<span class="ce-it-comp">&lt;${escHtml(info.componentName)}&gt;</span>`;
+    }
+    header += `<span class="ce-it-tag">&lt;${escHtml(info.tagName)}${info.id ? '#' + escHtml(info.id) : ''}${info.classNames.length ? '.' + escHtml(info.classNames[0]) : ''}&gt;</span>`;
+    if (info.componentName) header += '<span class="ce-it-badge">React</span>';
+    header += '</div>';
+
+    let body = '<div class="ce-it-body">';
+
+    if (results.length === 0) {
+      body += '<div class="ce-it-loading">No source files found for this element</div>';
+    } else {
+      for (const r of results.slice(0, 2)) {
+        const githubUrl = r.htmlUrl || `https://github.com/${inspectOwner}/${inspectRepo}/blob/main/${r.filePath}`;
+        body += `<div class="ce-it-file">📄 <a class="ce-it-filepath" href="${escHtml(githubUrl)}" target="_blank">${escHtml(r.filePath)}</a></div>`;
+
+        if (r.snippets && r.snippets.length > 0) {
+          body += '<div class="ce-it-code">';
+          for (const s of r.snippets.slice(0, 12)) {
+            const isHl = info.componentName && s.line.toLowerCase().includes(info.componentName.toLowerCase());
+            body += `<div class="ce-it-line ${isHl ? 'ce-hl' : ''}">
+              <span class="ce-it-ln">${s.lineNumber}</span>
+              <span class="ce-it-lc">${escHtml(s.line)}</span>
+            </div>`;
+          }
+          body += '</div>';
+        }
+      }
+    }
+    body += '</div>';
+
+    const footer = `<div class="ce-it-footer">${inspectOwner}/${inspectRepo} · ${results.length} file(s) found</div>`;
+
+    inspectTooltip.innerHTML = header + body + footer;
+  }
+
+  function extractElementInfo(el) {
+    let componentName = null;
+
+    // Try React fiber
+    const fiberKey = Object.keys(el).find(k =>
+      k.startsWith('__reactFiber$') || k.startsWith('__reactInternalInstance$')
+    );
+    if (fiberKey) {
+      let current = el[fiberKey];
+      for (let i = 0; i < 20 && current; i++) {
+        if (current.type && typeof current.type === 'function') {
+          componentName = current.type.displayName || current.type.name || null;
+          if (componentName) break;
+        }
+        if (current.type && typeof current.type === 'object' && current.type.$$typeof) {
+          componentName = current.type.displayName || current.type.render?.displayName || current.type.render?.name || null;
+          if (componentName) break;
+        }
+        current = current.return;
+      }
+    }
+
+    const classNames = el.className && typeof el.className === 'string'
+      ? el.className.split(/\s+/).filter(c => c.length > 2)
+      : [];
+
+    const text = (el.textContent || '').trim().split('\n')[0].substring(0, 80);
+
+    return {
+      tagName: el.tagName?.toLowerCase() || 'unknown',
+      id: el.id || null,
+      classNames,
+      componentName,
+      textContent: text,
+    };
+  }
+
+  // ── Inspect mode hotkey: Cmd+Shift+I / Ctrl+Shift+I ──────────────
+  document.addEventListener('keydown', (e) => {
+    if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'i' && !e.altKey) {
+      // Only intercept if inspect mode is already active (to exit)
+      // Don't override the default DevTools shortcut on first press
+      if (inspectActive) {
+        e.preventDefault();
+        e.stopPropagation();
+        exitInspectMode();
+      }
+    }
+  });
 })();

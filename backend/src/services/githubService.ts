@@ -135,3 +135,97 @@ export function getMockRepoInfo(repoUrl: string): GitHubRepoInfo {
     htmlUrl: repoUrl,
   };
 }
+
+// ── File content retrieval ───────────────────────────────────────────
+
+export interface FileContent {
+  path: string;
+  content: string;
+  size: number;
+  sha: string;
+  htmlUrl: string;
+}
+
+export async function getFileContent(owner: string, repo: string, filePath: string, ref?: string): Promise<FileContent | null> {
+  const client = getOctokit();
+  try {
+    const params: any = { owner, repo, path: filePath };
+    if (ref) params.ref = ref;
+    const { data } = await client.rest.repos.getContent(params);
+    if ('content' in data && data.type === 'file') {
+      return {
+        path: data.path,
+        content: Buffer.from(data.content, 'base64').toString('utf-8'),
+        size: data.size,
+        sha: data.sha.substring(0, 7),
+        htmlUrl: data.html_url || '',
+      };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+// ── Code search (search for a string/component name in a repo) ───────
+
+export interface CodeSearchResult {
+  path: string;
+  htmlUrl: string;
+  matches: Array<{
+    lineNumber: number;
+    line: string;
+  }>;
+}
+
+export async function searchCodeInRepo(
+  owner: string,
+  repo: string,
+  query: string
+): Promise<CodeSearchResult[]> {
+  const client = getOctokit();
+  try {
+    const { data } = await client.rest.search.code({
+      q: `${query} repo:${owner}/${repo}`,
+      per_page: 10,
+    });
+    const results: CodeSearchResult[] = [];
+    for (const item of data.items) {
+      // Fetch file content to extract matching lines
+      const file = await getFileContent(owner, repo, item.path);
+      const matches: Array<{ lineNumber: number; line: string }> = [];
+      if (file) {
+        const lines = file.content.split('\n');
+        const lowerQuery = query.toLowerCase();
+        lines.forEach((line, i) => {
+          if (line.toLowerCase().includes(lowerQuery)) {
+            matches.push({ lineNumber: i + 1, line: line.trimEnd() });
+          }
+        });
+      }
+      results.push({
+        path: item.path,
+        htmlUrl: item.html_url,
+        matches: matches.slice(0, 10), // limit to 10 matches per file
+      });
+    }
+    return results;
+  } catch {
+    return [];
+  }
+}
+
+// ── Find files by name pattern (for mapping component names to files) ──
+
+export async function findFilesByName(
+  owner: string,
+  repo: string,
+  filename: string
+): Promise<string[]> {
+  const tree = await getRepoTree(owner, repo);
+  const lower = filename.toLowerCase();
+  return tree.filter(p => {
+    const basename = p.split('/').pop()?.toLowerCase() || '';
+    return basename.includes(lower);
+  });
+}
