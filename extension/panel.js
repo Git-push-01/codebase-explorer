@@ -175,6 +175,7 @@ async function lookupSource(info) {
     <div class="state-msg">
       <span class="spinner"></span>
       <p style="margin-top:8px">Searching source code in <strong>${esc(owner)}/${esc(repo)}</strong>…</p>
+      <p style="font-size:11px;color:#8b949e;margin-top:4px">Auto-detecting source branch…</p>
     </div>`;
 
   try {
@@ -194,12 +195,15 @@ async function lookupSource(info) {
     });
 
     const json = await res.json();
+    const sourceBranch = json.data?.sourceBranch || 'main';
+
     if (!json.success || !json.data.results.length) {
       contentEl.innerHTML = `
         <div class="no-results">
           <p>No source files found for this element.</p>
-          <p style="margin-top:6px;font-size:11px;color:#484f58">
-            Searched for: ${info.componentName ? `component <strong>${esc(info.componentName)}</strong>` : ''}
+          <p style="margin-top:6px;font-size:11px;color:#8b949e">
+            Searched <strong>${esc(sourceBranch)}</strong> branch for:
+            ${info.componentName ? `component <strong>${esc(info.componentName)}</strong>` : ''}
             ${info.classNames.length ? `classes <strong>${esc(info.classNames.slice(0,3).join(', '))}</strong>` : ''}
             ${!info.componentName && !info.classNames.length && info.textContent ? `text <strong>"${esc(info.textContent.substring(0,30))}"</strong>` : ''}
           </p>
@@ -207,7 +211,7 @@ async function lookupSource(info) {
       return;
     }
 
-    renderResults(json.data.results, info);
+    renderResults(json.data.results, info, sourceBranch);
   } catch (err) {
     contentEl.innerHTML = `
       <div class="state-msg">
@@ -220,18 +224,25 @@ async function lookupSource(info) {
 
 // ── Render source code results ───────────────────────────────────────
 
-function renderResults(results, info) {
-  let html = '';
+function renderResults(results, info, sourceBranch) {
+  let html = `<div class="branch-banner">
+    <span class="branch-icon">🌿</span>
+    Source from <strong>${esc(sourceBranch)}</strong> branch
+    <span style="color:#8b949e;margin-left:8px">${results.length} file${results.length !== 1 ? 's' : ''} found</span>
+  </div>`;
 
   for (const result of results) {
     const matchLabel = result.type === 'component' ? 'Component Match'
       : result.type === 'className' ? 'Class Match'
+      : result.type === 'relatedComponent' ? 'Related Component'
       : 'Text Match';
     const matchClass = result.type === 'component' ? 'match-component'
       : result.type === 'className' ? 'match-classname'
+      : result.type === 'relatedComponent' ? 'match-related'
       : 'match-textcontent';
 
-    const githubUrl = result.htmlUrl || `https://github.com/${owner}/${repo}/blob/main/${result.filePath}`;
+    const branch = result.branch || sourceBranch || 'main';
+    const githubUrl = result.htmlUrl || `https://github.com/${owner}/${repo}/blob/${branch}/${result.filePath}`;
 
     html += `<div class="result-card">`;
     html += `<div class="result-header">

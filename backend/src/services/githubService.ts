@@ -101,13 +101,15 @@ function parseCodeOwners(content: string): CodeOwnerEntry[] {
     });
 }
 
-export async function getRepoTree(owner: string, repo: string): Promise<string[]> {
+export async function getRepoTree(owner: string, repo: string, ref?: string): Promise<string[]> {
   const client = getOctokit();
   try {
-    // Get the default branch dynamically instead of assuming 'main'
-    const { data: repoData } = await client.rest.repos.get({ owner, repo });
-    const defaultBranch = repoData.default_branch;
-    const { data: refData } = await client.rest.git.getRef({ owner, repo, ref: `heads/${defaultBranch}` });
+    let branchName = ref;
+    if (!branchName) {
+      const { data: repoData } = await client.rest.repos.get({ owner, repo });
+      branchName = repoData.default_branch;
+    }
+    const { data: refData } = await client.rest.git.getRef({ owner, repo, ref: `heads/${branchName}` });
     const sha = refData.object.sha;
     const { data: treeData } = await client.rest.git.getTree({ owner, repo, tree_sha: sha, recursive: 'true' });
     return treeData.tree
@@ -117,6 +119,82 @@ export async function getRepoTree(owner: string, repo: string): Promise<string[]
   } catch {
     return [];
   }
+}
+
+// ── Branch detection — find the source branch (not the deploy branch) ──
+
+// In-memory cache: owner/repo → { branch, timestamp }
+const sourceBranchCache = new Map<string, { branch: string; timestamp: number }>();
+const CACHE_TTL = 10 * 60 * 1000; // 10 minutes
+
+export async function listBranches(owner: string, repo: string): Promise<string[]> {
+  const client = getOctokit();
+  try {
+    const { data } = await client.rest.repos.listBranches({ owner, repo, per_page: 100 });
+    return data.map(b => b.name);
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Detect the branch that holds actual source code (not built/deployed output).
+ * Strategy:
+ *   1. Check known source branch names: main, master, dev, develop, src
+ *   2. For each candidate, peek at the file tree — if it has .tsx/.jsx/.ts/.vue files
+ *      at the root level (not inside dist/build/_next), it's the source branch.
+ *   3. Cache the result for 10 minutes.
+ */
+export async function detectSourceBranch(owner: string, repo: string): Promise<string> {
+  const cacheKey = `${owner}/${repo}`;
+  const cached = sourceBranchCache.get(cacheKey);
+  if (cached && Date.now() - cached.timestamp < CACHE_TTL) {
+    return cached.branch;
+  }
+
+  const client = getOctokit();
+  const { data: repoData } = await client.rest.repos.get({ owner, repo });
+  const defaultBranch = repoData.default_branch;
+
+  // If the default branch already has source files, use it
+  const defaultTree = await getRepoTree(owner, repo, defaultBranch);
+  if (hasSourceFiles(defaultTree)) {
+    sourceBranchCache.set(cacheKey, { branch: defaultBranch, timestamp: Date.now() });
+    return defaultBranch;
+  }
+
+  // Otherwise, check common source branch names
+  const branches = await listBranches(owner, repo);
+  const candidates = ['main', 'master', 'dev', 'develop', 'src', 'source']
+    .filter(b => b !== defaultBranch && branches.includes(b));
+
+  for (const candidate of candidates) {
+    const tree = await getRepoTree(owner, repo, candidate);
+    if (hasSourceFiles(tree)) {
+      sourceBranchCache.set(cacheKey, { branch: candidate, timestamp: Date.now() });
+      return candidate;
+    }
+  }
+
+  // Fallback to default branch
+  sourceBranchCache.set(cacheKey, { branch: defaultBranch, timestamp: Date.now() });
+  return defaultBranch;
+}
+
+/** Check if a file tree contains real source files (not just built output) */
+function hasSourceFiles(tree: string[]): boolean {
+  const builtPrefixes = ['dist/', 'build/', '_next/', '.next/', 'out/', 'public/'];
+  const sourceExts = /\.(tsx|jsx|vue|svelte)$/;
+  const configFiles = ['package.json', 'tsconfig.json', 'next.config.js', 'next.config.ts', 'vite.config.ts'];
+
+  // Must have at least one config file at root
+  const hasConfig = tree.some(p => configFiles.includes(p));
+  // Must have source files NOT inside build output directories
+  const hasSource = tree.some(p => {
+    if (builtPrefixes.some(prefix => p.startsWith(prefix))) return false;
+    return sourceExts.test(p);
+  });
+  return hasConfig && hasSource;
 }
 
 // Mock GitHub data for demo (used when no token is set)
@@ -220,9 +298,10 @@ export async function searchCodeInRepo(
 export async function findFilesByName(
   owner: string,
   repo: string,
-  filename: string
+  filename: string,
+  ref?: string
 ): Promise<string[]> {
-  const tree = await getRepoTree(owner, repo);
+  const tree = await getRepoTree(owner, repo, ref);
   const lower = filename.toLowerCase();
   return tree.filter(p => {
     const basename = p.split('/').pop()?.toLowerCase() || '';

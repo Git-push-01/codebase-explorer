@@ -482,6 +482,15 @@
       text-transform: uppercase;
       font-weight: 700;
     }
+    .ce-it-branch {
+      font-size: 10px;
+      padding: 2px 6px;
+      background: #1a2332;
+      color: #58a6ff;
+      border-radius: 3px;
+      font-weight: 600;
+      margin-left: auto;
+    }
     .ce-it-body { padding: 8px 12px; max-height: 300px; overflow-y: auto; }
     .ce-it-file {
       display: flex; align-items: center; gap: 6px;
@@ -656,7 +665,8 @@
     // Check cache
     const cacheKey = `${info.componentName || ''}|${info.classNames.join(',')}|${info.textContent?.substring(0,20) || ''}`;
     if (inspectCache.has(cacheKey)) {
-      renderInspectTooltip(info, inspectCache.get(cacheKey));
+      const cached = inspectCache.get(cacheKey);
+      renderInspectTooltip(info, cached.results, cached.sourceBranch);
       return;
     }
 
@@ -677,8 +687,9 @@
       });
       const json = await res.json();
       const results = json.success ? json.data.results : [];
-      inspectCache.set(cacheKey, results);
-      renderInspectTooltip(info, results);
+      const sourceBranch = json.data?.sourceBranch || 'main';
+      inspectCache.set(cacheKey, { results, sourceBranch });
+      renderInspectTooltip(info, results, sourceBranch);
     } catch (err) {
       inspectTooltip.innerHTML = `
         <div class="ce-it-header">
@@ -689,13 +700,15 @@
     }
   }
 
-  function renderInspectTooltip(info, results) {
+  function renderInspectTooltip(info, results, sourceBranch) {
+    const branch = sourceBranch || 'main';
     let header = '<div class="ce-it-header">';
     if (info.componentName) {
       header += `<span class="ce-it-comp">&lt;${escHtml(info.componentName)}&gt;</span>`;
     }
     header += `<span class="ce-it-tag">&lt;${escHtml(info.tagName)}${info.id ? '#' + escHtml(info.id) : ''}${info.classNames.length ? '.' + escHtml(info.classNames[0]) : ''}&gt;</span>`;
     if (info.componentName) header += '<span class="ce-it-badge">React</span>';
+    header += `<span class="ce-it-branch">🌿 ${escHtml(branch)}</span>`;
     header += '</div>';
 
     let body = '<div class="ce-it-body">';
@@ -704,7 +717,8 @@
       body += '<div class="ce-it-loading">No source files found for this element</div>';
     } else {
       for (const r of results.slice(0, 2)) {
-        const githubUrl = r.htmlUrl || `https://github.com/${inspectOwner}/${inspectRepo}/blob/main/${r.filePath}`;
+        const fileBranch = r.branch || branch;
+        const githubUrl = r.htmlUrl || `https://github.com/${inspectOwner}/${inspectRepo}/blob/${fileBranch}/${r.filePath}`;
         body += `<div class="ce-it-file">📄 <a class="ce-it-filepath" href="${escHtml(githubUrl)}" target="_blank">${escHtml(r.filePath)}</a></div>`;
 
         if (r.snippets && r.snippets.length > 0) {
@@ -722,7 +736,7 @@
     }
     body += '</div>';
 
-    const footer = `<div class="ce-it-footer">${inspectOwner}/${inspectRepo} · ${results.length} file(s) found</div>`;
+    const footer = `<div class="ce-it-footer">${inspectOwner}/${inspectRepo} · ${escHtml(branch)} branch · ${results.length} file(s) found</div>`;
 
     inspectTooltip.innerHTML = header + body + footer;
   }

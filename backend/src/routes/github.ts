@@ -8,6 +8,8 @@ import {
   searchCodeInRepo,
   findFilesByName,
   getRepoTree,
+  detectSourceBranch,
+  listBranches,
 } from '../services/githubService';
 
 const router = Router();
@@ -120,27 +122,52 @@ router.get('/repos/:owner/:repo/find', async (req: Request, res: Response) => {
 
 // ── Inspect element — map element info to source code ────────────────
 
+// GET /api/github/repos/:owner/:repo/branches — list all branches
+router.get('/repos/:owner/:repo/branches', async (req: Request, res: Response) => {
+  const owner = String(req.params.owner);
+  const repo = String(req.params.repo);
+  try {
+    const branches = await listBranches(owner, repo);
+    const sourceBranch = await detectSourceBranch(owner, repo);
+    res.json({ success: true, data: { branches, sourceBranch } });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
 // POST /api/github/inspect
-// Body: { owner, repo, componentName?, className?, tagName?, textContent?, dataAttributes? }
-// Returns: matching source files with relevant code snippets
+// Body: { owner, repo, branch?, componentName?, className?, tagName?, textContent?, dataAttributes? }
+// Returns: matching source files with relevant code snippets from the SOURCE branch
 router.post('/inspect', async (req: Request, res: Response) => {
   try {
-    const { owner, repo, componentName, className, tagName, textContent, dataAttributes } = req.body;
+    const { owner, repo, branch, componentName, className, tagName, textContent, dataAttributes } = req.body;
     if (!owner || !repo) {
       res.status(400).json({ success: false, error: 'owner and repo are required' });
       return;
     }
 
+    // Auto-detect the source branch (skip minified deploy branches)
+    const sourceBranch = branch || await detectSourceBranch(owner, repo);
     const results: any[] = [];
 
-    // 1. If we have a React component name, find files matching it
+    // 1. If we have a React component name, find files matching it on the source branch
     if (componentName) {
-      const files = await findFilesByName(owner, repo, componentName);
-      for (const filePath of files.slice(0, 5)) {
-        const file = await getFileContent(owner, repo, filePath);
+      const files = await findFilesByName(owner, repo, componentName, sourceBranch);
+      // Filter out built output files
+      const sourceFiles = files.filter(f =>
+        !f.startsWith('dist/') && !f.startsWith('build/') &&
+        !f.startsWith('_next/') && !f.startsWith('.next/') &&
+        !f.startsWith('out/')
+      );
+      for (const filePath of sourceFiles.slice(0, 5)) {
+        const file = await getFileContent(owner, repo, filePath, sourceBranch);
         if (file) {
-          // Extract the component definition and surrounding context
           const lines = file.content.split('\n');
+          // Skip minified files (single long line or very high avg line length)
+          if (lines.length < 3 && file.content.length > 500) continue;
+          const avgLineLen = file.content.length / lines.length;
+          if (avgLineLen > 500) continue;
+
           const snippets: Array<{ lineNumber: number; line: string }> = [];
           const compLower = componentName.toLowerCase();
           lines.forEach((line, i) => {
@@ -153,7 +180,6 @@ router.post('/inspect', async (req: Request, res: Response) => {
               lineLower.includes(`export function`) ||
               (lineLower.includes('return') && lineLower.includes('('))
             ) {
-              // Grab this line plus a few around it
               const start = Math.max(0, i - 2);
               const end = Math.min(lines.length - 1, i + 8);
               for (let j = start; j <= end; j++) {
@@ -166,6 +192,7 @@ router.post('/inspect', async (req: Request, res: Response) => {
           results.push({
             type: 'component',
             filePath,
+            branch: sourceBranch,
             htmlUrl: file.htmlUrl,
             language: filePath.split('.').pop() || 'text',
             totalLines: lines.length,
@@ -176,97 +203,117 @@ router.post('/inspect', async (req: Request, res: Response) => {
       }
     }
 
-    // 2. Search for className references in the codebase
+    // 2. Search for className references on the source branch
     if (className && results.length === 0) {
       const classNames = className.split(/\s+/).filter((c: string) => c.length > 3);
-      for (const cls of classNames.slice(0, 2)) {
-        // Try GitHub search API first
-        let searchResults = await searchCodeInRepo(owner, repo, cls);
-
-        // Fallback: if GitHub search returns nothing, scan source files directly
-        if (searchResults.length === 0) {
-          const tree = await getRepoTree(owner, repo);
-          const sourceFiles = tree.filter(p =>
-            /\.(tsx?|jsx?|html|css|scss|vue|svelte)$/.test(p)
-          ).slice(0, 30);
-          for (const filePath of sourceFiles) {
-            const file = await getFileContent(owner, repo, filePath);
-            if (file) {
-              const lines = file.content.split('\n');
-              const matches: Array<{ lineNumber: number; line: string }> = [];
-              lines.forEach((line, i) => {
-                if (line.includes(cls)) {
-                  matches.push({ lineNumber: i + 1, line: line.trimEnd() });
-                }
-              });
-              if (matches.length > 0) {
-                searchResults.push({
-                  path: filePath,
-                  htmlUrl: file.htmlUrl,
-                  matches: matches.slice(0, 10),
-                });
-              }
-            }
-          }
-        }
-
-        for (const sr of searchResults.slice(0, 3)) {
-          const file = await getFileContent(owner, repo, sr.path);
-          results.push({
-            type: 'className',
-            matchedClass: cls,
-            filePath: sr.path,
-            htmlUrl: sr.htmlUrl,
-            language: sr.path.split('.').pop() || 'text',
-            snippets: sr.matches,
-            fullContent: file?.content || '',
-          });
-        }
-      }
-    }
-
-    // 3. Search for text content
-    if (textContent && results.length === 0 && textContent.length >= 4 && textContent.length <= 60) {
-      let searchResults = await searchCodeInRepo(owner, repo, textContent);
-
-      // Fallback: scan source files directly
-      if (searchResults.length === 0) {
-        const tree = await getRepoTree(owner, repo);
+      for (const cls of classNames.slice(0, 3)) {
+        // Scan source files directly on the source branch (more reliable than GitHub search)
+        const tree = await getRepoTree(owner, repo, sourceBranch);
         const sourceFiles = tree.filter(p =>
-          /\.(tsx?|jsx?|html|css|scss|vue|svelte)$/.test(p)
-        ).slice(0, 30);
+          /\.(tsx?|jsx?|html|css|scss|vue|svelte)$/.test(p) &&
+          !p.startsWith('dist/') && !p.startsWith('build/') &&
+          !p.startsWith('_next/') && !p.startsWith('.next/')
+        ).slice(0, 40);
+
         for (const filePath of sourceFiles) {
-          const file = await getFileContent(owner, repo, filePath);
+          const file = await getFileContent(owner, repo, filePath, sourceBranch);
           if (file) {
             const lines = file.content.split('\n');
+            // Skip minified
+            if (lines.length < 3 && file.content.length > 500) continue;
+
             const matches: Array<{ lineNumber: number; line: string }> = [];
             lines.forEach((line, i) => {
-              if (line.toLowerCase().includes(textContent.toLowerCase())) {
+              if (line.includes(cls)) {
                 matches.push({ lineNumber: i + 1, line: line.trimEnd() });
               }
             });
             if (matches.length > 0) {
-              searchResults.push({
-                path: filePath,
+              results.push({
+                type: 'className',
+                matchedClass: cls,
+                filePath,
+                branch: sourceBranch,
                 htmlUrl: file.htmlUrl,
-                matches: matches.slice(0, 10),
+                language: filePath.split('.').pop() || 'text',
+                snippets: matches.slice(0, 10),
+                fullContent: file.content,
               });
             }
           }
         }
       }
+      // Limit results
+      if (results.length > 5) results.length = 5;
+    }
 
-      for (const sr of searchResults.slice(0, 3)) {
-        const file = await getFileContent(owner, repo, sr.path);
-        results.push({
-          type: 'textContent',
-          matchedText: textContent,
-          filePath: sr.path,
-          htmlUrl: sr.htmlUrl,
-          language: sr.path.split('.').pop() || 'text',
-          snippets: sr.matches,
-          fullContent: file?.content || '',
-        });
+    // 3. Search for text content on the source branch
+    if (textContent && results.length === 0 && textContent.length >= 4 && textContent.length <= 80) {
+      const tree = await getRepoTree(owner, repo, sourceBranch);
+      const sourceFiles = tree.filter(p =>
+        /\.(tsx?|jsx?|html|css|scss|vue|svelte|json)$/.test(p) &&
+        !p.startsWith('dist/') && !p.startsWith('build/') &&
+        !p.startsWith('_next/') && !p.startsWith('.next/') &&
+        !p.startsWith('node_modules/')
+      ).slice(0, 40);
+
+      for (const filePath of sourceFiles) {
+        const file = await getFileContent(owner, repo, filePath, sourceBranch);
+        if (file) {
+          const lines = file.content.split('\n');
+          if (lines.length < 3 && file.content.length > 500) continue;
+
+          const matches: Array<{ lineNumber: number; line: string }> = [];
+          lines.forEach((line, i) => {
+            if (line.toLowerCase().includes(textContent.toLowerCase())) {
+              matches.push({ lineNumber: i + 1, line: line.trimEnd() });
+            }
+          });
+          if (matches.length > 0) {
+            results.push({
+              type: 'textContent',
+              matchedText: textContent,
+              filePath,
+              branch: sourceBranch,
+              htmlUrl: file.htmlUrl,
+              language: filePath.split('.').pop() || 'text',
+              snippets: matches.slice(0, 10),
+              fullContent: file.content,
+            });
+          }
+        }
+      }
+      if (results.length > 5) results.length = 5;
+    }
+
+    // 4. If still no results and we have a tag name, try finding relevant component files
+    if (results.length === 0 && tagName) {
+      const tree = await getRepoTree(owner, repo, sourceBranch);
+      const componentFiles = tree.filter(p =>
+        /\.(tsx|jsx)$/.test(p) &&
+        !p.startsWith('dist/') && !p.startsWith('build/')
+      );
+      // Show the most relevant component files for the page
+      for (const filePath of componentFiles.slice(0, 5)) {
+        const file = await getFileContent(owner, repo, filePath, sourceBranch);
+        if (file) {
+          const lines = file.content.split('\n');
+          if (lines.length < 3 && file.content.length > 500) continue;
+          const snippets = lines.slice(0, 20).map((line, i) => ({
+            lineNumber: i + 1,
+            line,
+          }));
+          results.push({
+            type: 'relatedComponent',
+            filePath,
+            branch: sourceBranch,
+            htmlUrl: file.htmlUrl,
+            language: filePath.split('.').pop() || 'text',
+            totalLines: lines.length,
+            snippets,
+            fullContent: file.content,
+          });
+        }
       }
     }
 
@@ -274,6 +321,7 @@ router.post('/inspect', async (req: Request, res: Response) => {
       success: true,
       data: {
         query: { componentName, className, tagName, textContent },
+        sourceBranch,
         results,
       },
     });
