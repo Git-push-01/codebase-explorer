@@ -23,7 +23,17 @@ if (!fs.existsSync(dataDir)) {
 }
 
 // Middleware
-app.use(cors({ origin: ['http://localhost:5173', 'http://localhost:3000'], credentials: true }));
+app.use(cors({
+  origin: (origin, callback) => {
+    // Allow localhost dev servers, chrome extensions, and no-origin requests (curl, etc.)
+    if (!origin || /^https?:\/\/localhost(:\d+)?$/.test(origin) || /^chrome-extension:\/\//.test(origin)) {
+      callback(null, true);
+    } else {
+      callback(null, true); // permissive for now — tighten in production
+    }
+  },
+  credentials: true,
+}));
 app.use(express.json());
 app.use(requestLogger);
 

@@ -1,0 +1,350 @@
+/* ====================================================================
+   Codebase Explorer — Content Script Overlay Styles
+   Injected into the host page inside a Shadow DOM, so these styles
+   are fully isolated and won't leak into the page.
+   ==================================================================== */
+
+/* ── Overlay backdrop ─────────────────────────────────────────────── */
+#ce-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483647; /* max */
+  background: rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(4px);
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding-top: 12vh;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  color: #e5e7eb;
+  animation: ce-fadeIn 0.15s ease-out;
+}
+#ce-overlay.ce-hidden { display: none; }
+
+@keyframes ce-fadeIn {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+
+/* ── Command palette wrapper ──────────────────────────────────────── */
+.ce-palette {
+  width: 580px;
+  max-width: 92vw;
+  background: #111827;
+  border: 1px solid #1f2937;
+  border-radius: 12px;
+  box-shadow: 0 24px 60px rgba(0,0,0,0.6), 0 0 0 1px rgba(255,255,255,0.04);
+  overflow: hidden;
+  animation: ce-slideUp 0.15s ease-out;
+}
+@keyframes ce-slideUp {
+  from { opacity: 0; transform: translateY(12px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+/* ── Search input ─────────────────────────────────────────────────── */
+.ce-search-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 16px;
+  border-bottom: 1px solid #1f2937;
+}
+.ce-search-icon {
+  width: 18px;
+  height: 18px;
+  color: #6b7280;
+  flex-shrink: 0;
+}
+.ce-search-input {
+  flex: 1;
+  background: none;
+  border: none;
+  outline: none;
+  font-size: 15px;
+  color: #e5e7eb;
+  font-family: inherit;
+}
+.ce-search-input::placeholder { color: #4b5563; }
+.ce-kbd {
+  font-size: 11px;
+  padding: 2px 6px;
+  background: #1f2937;
+  border: 1px solid #374151;
+  border-radius: 4px;
+  color: #6b7280;
+  font-family: inherit;
+  white-space: nowrap;
+}
+
+/* ── Results list ─────────────────────────────────────────────────── */
+.ce-results {
+  max-height: 400px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: #374151 transparent;
+}
+.ce-results::-webkit-scrollbar { width: 6px; }
+.ce-results::-webkit-scrollbar-track { background: transparent; }
+.ce-results::-webkit-scrollbar-thumb { background: #374151; border-radius: 3px; }
+
+.ce-empty {
+  padding: 32px 16px;
+  text-align: center;
+  color: #6b7280;
+  font-size: 13px;
+}
+
+.ce-result-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 16px;
+  cursor: pointer;
+  border-bottom: 1px solid rgba(31,41,55,0.5);
+  transition: background 0.1s;
+}
+.ce-result-item:hover,
+.ce-result-item.ce-active {
+  background: #1f2937;
+}
+.ce-result-item:last-child { border-bottom: none; }
+
+.ce-result-icon {
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 14px;
+  flex-shrink: 0;
+  font-weight: 700;
+}
+.ce-type-frontend  { background: #1e3a5f; color: #60a5fa; }
+.ce-type-backend   { background: #1a3324; color: #4ade80; }
+.ce-type-api       { background: #3b1764; color: #c084fc; }
+.ce-type-library   { background: #422006; color: #fb923c; }
+.ce-type-service   { background: #164e63; color: #22d3ee; }
+.ce-type-database  { background: #4a1d1d; color: #f87171; }
+.ce-type-infra     { background: #374151; color: #9ca3af; }
+
+.ce-result-info { flex: 1; min-width: 0; }
+.ce-result-name {
+  font-size: 14px;
+  font-weight: 600;
+  color: #f3f4f6;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ce-result-meta {
+  font-size: 12px;
+  color: #6b7280;
+  margin-top: 2px;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.ce-status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+.ce-status-healthy  { background: #22c55e; }
+.ce-status-warning  { background: #eab308; }
+.ce-status-critical { background: #ef4444; }
+
+.ce-result-team {
+  font-size: 12px;
+  color: #9ca3af;
+  flex-shrink: 0;
+}
+
+/* ── Detail drawer (slides in from right) ─────────────────────────── */
+#ce-detail-drawer {
+  position: fixed;
+  top: 0;
+  right: 0;
+  width: 420px;
+  max-width: 96vw;
+  height: 100vh;
+  z-index: 2147483647;
+  background: #111827;
+  border-left: 1px solid #1f2937;
+  box-shadow: -12px 0 40px rgba(0,0,0,0.5);
+  overflow-y: auto;
+  transform: translateX(100%);
+  transition: transform 0.2s ease-out;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  color: #e5e7eb;
+  scrollbar-width: thin;
+  scrollbar-color: #374151 transparent;
+}
+#ce-detail-drawer.ce-open { transform: translateX(0); }
+#ce-detail-drawer::-webkit-scrollbar { width: 6px; }
+#ce-detail-drawer::-webkit-scrollbar-thumb { background: #374151; border-radius: 3px; }
+
+.ce-drawer-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 16px 20px;
+  border-bottom: 1px solid #1f2937;
+  position: sticky;
+  top: 0;
+  background: #111827;
+  z-index: 1;
+}
+.ce-drawer-title {
+  font-size: 16px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ce-drawer-close {
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  border: 1px solid #374151;
+  background: #1f2937;
+  color: #9ca3af;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  font-size: 14px;
+  transition: background 0.1s;
+}
+.ce-drawer-close:hover { background: #374151; color: #e5e7eb; }
+
+.ce-drawer-body { padding: 20px; }
+
+.ce-section {
+  margin-bottom: 20px;
+}
+.ce-section-title {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: #6b7280;
+  margin-bottom: 8px;
+}
+.ce-section-desc {
+  font-size: 13px;
+  line-height: 1.5;
+  color: #9ca3af;
+}
+
+/* Key-value rows */
+.ce-kv-grid {
+  display: grid;
+  grid-template-columns: 110px 1fr;
+  gap: 6px 12px;
+  font-size: 13px;
+}
+.ce-kv-label { color: #6b7280; }
+.ce-kv-value { color: #d1d5db; word-break: break-word; }
+.ce-kv-value a { color: #60a5fa; text-decoration: none; }
+.ce-kv-value a:hover { text-decoration: underline; }
+
+/* Tech stack badges */
+.ce-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.ce-badge {
+  font-size: 11px;
+  padding: 3px 8px;
+  background: #1f2937;
+  border: 1px solid #374151;
+  border-radius: 4px;
+  color: #d1d5db;
+}
+
+/* Dependency/ticket list */
+.ce-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.ce-list li {
+  padding: 6px 0;
+  border-bottom: 1px solid rgba(31,41,55,0.5);
+  font-size: 13px;
+  color: #d1d5db;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.ce-list li:last-child { border-bottom: none; }
+.ce-ticket-key {
+  font-weight: 600;
+  color: #60a5fa;
+  cursor: pointer;
+  text-decoration: none;
+}
+.ce-ticket-key:hover { text-decoration: underline; }
+.ce-ticket-status {
+  font-size: 11px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: #1f2937;
+  color: #9ca3af;
+}
+
+/* GitHub stats */
+.ce-stats-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+.ce-stat-card {
+  text-align: center;
+  padding: 10px 8px;
+  background: #1f2937;
+  border-radius: 8px;
+  border: 1px solid #374151;
+}
+.ce-stat-value {
+  font-size: 18px;
+  font-weight: 700;
+  color: #f3f4f6;
+}
+.ce-stat-label {
+  font-size: 11px;
+  color: #6b7280;
+  margin-top: 2px;
+}
+
+/* Status bar at bottom of palette */
+.ce-status-bar {
+  padding: 8px 16px;
+  border-top: 1px solid #1f2937;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  color: #4b5563;
+}
+.ce-status-bar .ce-connected { color: #22c55e; }
+.ce-status-bar .ce-disconnected { color: #ef4444; }
+
+/* Loading spinner */
+.ce-spinner {
+  display: inline-block;
+  width: 16px;
+  height: 16px;
+  border: 2px solid #374151;
+  border-top-color: #60a5fa;
+  border-radius: 50%;
+  animation: ce-spin 0.6s linear infinite;
+}
+@keyframes ce-spin {
+  to { transform: rotate(360deg); }
+}
