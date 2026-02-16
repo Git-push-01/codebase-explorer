@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import type { ComponentDetails, JiraTicket } from '../types';
+import type { ComponentDetails, JiraTicket, RepoInfo, GitHubCommit } from '../types';
+import { formatDate, timeAgo } from '../utils/formatDate';
 
 interface Props {
   componentId: string;
@@ -10,6 +11,8 @@ interface Props {
 export default function DetailsSidebar({ componentId, onClose, onCreateTicket }: Props) {
   const [details, setDetails] = useState<ComponentDetails | null>(null);
   const [loading, setLoading] = useState(true);
+  const [repoInfo, setRepoInfo] = useState<RepoInfo | null>(null);
+  const [commits, setCommits] = useState<GitHubCommit[]>([]);
 
   useEffect(() => {
     let cancelled = false;
@@ -17,7 +20,24 @@ export default function DetailsSidebar({ componentId, onClose, onCreateTicket }:
     fetch(`/api/components/${componentId}`)
       .then((r) => r.json())
       .then((json) => {
-        if (!cancelled && json.success) setDetails(json.data);
+        if (!cancelled && json.success) {
+          setDetails(json.data);
+          // Fetch GitHub repo info from the component's repoUrl
+          const repoUrl: string = json.data.repoUrl || '';
+          const match = repoUrl.match(/github\.com\/([^/]+)\/([^/]+)/);
+          if (match) {
+            const [, owner, repo] = match;
+            fetch(`/api/github/repos/${owner}/${repo}`)
+              .then((r) => r.json())
+              .then((ghJson) => {
+                if (!cancelled && ghJson.success) {
+                  setRepoInfo(ghJson.data.repo);
+                  setCommits(ghJson.data.commits || []);
+                }
+              })
+              .catch(() => {});
+          }
+        }
       })
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
@@ -58,7 +78,7 @@ export default function DetailsSidebar({ componentId, onClose, onCreateTicket }:
         </div>
         <div className="flex items-center gap-2 mt-2">
           <span className={`text-xs font-medium ${statusColor}`}>{details.status.toUpperCase()}</span>
-          <span className="text-xs text-gray-500">· Updated {new Date(details.lastUpdated).toLocaleDateString()}</span>
+          <span className="text-xs text-gray-500">· Updated {formatDate(details.lastUpdated)}</span>
         </div>
       </div>
 
@@ -96,6 +116,55 @@ export default function DetailsSidebar({ componentId, onClose, onCreateTicket }:
           ))}
         </div>
       </div>
+
+      {/* GitHub Repo Info */}
+      {repoInfo && (
+        <div className="p-5 border-b border-gray-800">
+          <h3 className="text-xs font-semibold text-gray-400 uppercase tracking-wider mb-2">Repository Info</h3>
+          <div className="grid grid-cols-3 gap-2 text-center mb-3">
+            <div className="bg-gray-800 rounded p-2">
+              <p className="text-white text-sm font-medium">{repoInfo.stars}</p>
+              <p className="text-[10px] text-gray-500">Stars</p>
+            </div>
+            <div className="bg-gray-800 rounded p-2">
+              <p className="text-white text-sm font-medium">{repoInfo.forks}</p>
+              <p className="text-[10px] text-gray-500">Forks</p>
+            </div>
+            <div className="bg-gray-800 rounded p-2">
+              <p className="text-white text-sm font-medium">{repoInfo.openIssues}</p>
+              <p className="text-[10px] text-gray-500">Issues</p>
+            </div>
+          </div>
+          <div className="text-xs text-gray-400 space-y-1">
+            <div className="flex justify-between">
+              <span>Language</span>
+              <span className="text-gray-300">{repoInfo.language}</span>
+            </div>
+            <div className="flex justify-between">
+              <span>Branch</span>
+              <span className="text-gray-300">{repoInfo.defaultBranch}</span>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Recent Commits */}
+      {commits.length > 0 && (
+        <div className="p-5 border-b border-gray-800">
+          <h3 className="text-xs font-semibold text-gray-400 uppercase tracking-wider mb-2">Recent Commits</h3>
+          <ul className="space-y-2">
+            {commits.slice(0, 5).map((c) => (
+              <li key={c.sha} className="text-xs">
+                <a href={c.url} target="_blank" rel="noreferrer" className="text-blue-400 hover:underline font-mono">
+                  {c.sha}
+                </a>
+                <p className="text-gray-300 mt-0.5 line-clamp-1">{c.message}</p>
+                <p className="text-gray-500 text-[10px]">{c.author} · {timeAgo(c.date)}</p>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
 
       {/* Dependencies */}
       {details.dependencies.length > 0 && (

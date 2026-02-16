@@ -1,4 +1,4 @@
-import { Octokit } from 'octokit';
+import { Octokit } from '@octokit/rest';
 
 let octokit: Octokit | null = null;
 
@@ -60,7 +60,7 @@ export async function getRecentCommits(owner: string, repo: string, count = 10):
     repo,
     per_page: count,
   });
-  return data.map((c) => ({
+  return data.map((c: any) => ({
     sha: c.sha.substring(0, 7),
     message: c.commit.message.split('\n')[0],
     author: c.commit.author?.name || 'Unknown',
@@ -108,8 +108,8 @@ export async function getRepoTree(owner: string, repo: string): Promise<string[]
     const sha = refData.object.sha;
     const { data: treeData } = await client.rest.git.getTree({ owner, repo, tree_sha: sha, recursive: 'true' });
     return treeData.tree
-      .filter((item) => item.type === 'blob')
-      .map((item) => item.path!)
+      .filter((item: any) => item.type === 'blob')
+      .map((item: any) => item.path!)
       .filter(Boolean);
   } catch {
     return [];

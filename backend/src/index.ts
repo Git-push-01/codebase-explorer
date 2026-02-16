@@ -10,6 +10,8 @@ import { seedMockData } from './db/seed';
 import componentRoutes from './routes/components';
 import githubRoutes from './routes/github';
 import jiraRoutes from './routes/jira';
+import { requestLogger } from './middleware/requestLogger';
+import { errorHandler } from './middleware/errorHandler';
 
 const app = express();
 const PORT = parseInt(process.env.PORT || '3001', 10);
@@ -23,6 +25,7 @@ if (!fs.existsSync(dataDir)) {
 // Middleware
 app.use(cors({ origin: ['http://localhost:5173', 'http://localhost:3000'], credentials: true }));
 app.use(express.json());
+app.use(requestLogger);
 
 // Seed mock data on startup
 seedMockData();
@@ -36,6 +39,9 @@ app.use('/api/jira', jiraRoutes);
 app.get('/api/health', (_req, res) => {
   res.json({ status: 'ok', timestamp: new Date().toISOString() });
 });
+
+// Global error handler (must be last)
+app.use(errorHandler);
 
 app.listen(PORT, () => {
   console.log(`🚀 Codebase Explorer API running on http://localhost:${PORT}`);

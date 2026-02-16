@@ -45,6 +45,28 @@ export interface TeamInfo {
 export interface ComponentDetails extends Component {
   jiraTickets: JiraTicket[];
   teamInfo: TeamInfo;
+  repoInfo?: RepoInfo | null;
+}
+
+export interface RepoInfo {
+  name: string;
+  fullName: string;
+  description: string;
+  defaultBranch: string;
+  language: string;
+  stars: number;
+  forks: number;
+  openIssues: number;
+  updatedAt: string;
+  htmlUrl: string;
+}
+
+export interface GitHubCommit {
+  sha: string;
+  message: string;
+  author: string;
+  date: string;
+  url: string;
 }
 
 export interface ApiResponse<T> {

@@ -20,7 +20,7 @@ function isConfigured(): boolean {
   return Boolean(JIRA_BASE_URL && JIRA_EMAIL && JIRA_API_TOKEN);
 }
 
-function headers(): HeadersInit {
+function headers(): Record<string, string> {
   const encoded = Buffer.from(`${JIRA_EMAIL}:${JIRA_API_TOKEN}`).toString('base64');
   return {
     Authorization: `Basic ${encoded}`,
@@ -62,3 +62,66 @@ export async function getTicketsByProject(projectKey: string): Promise<JiraTicke
   const jql = `project = "${projectKey}" ORDER BY updated DESC`;
   return searchTickets(jql);
 }
+
+export interface CreateTicketInput {
+  projectKey: string;
+  issueType: string; // Bug, Story, Task (Spike)
+  summary: string;
+  description: string;
+  componentName?: string;
+  labels?: string[];
+}
+
+export interface CreateTicketResult {
+  id: string;
+  key: string;
+  url: string;
+}
+
+export async function createTicket(input: CreateTicketInput): Promise<CreateTicketResult | null> {
+  if (!isConfigured()) return null;
+
+  const body: any = {
+    fields: {
+      project: { key: input.projectKey },
+      issuetype: { name: input.issueType },
+      summary: input.summary,
+      description: {
+        type: 'doc',
+        version: 1,
+        content: [
+          {
+            type: 'paragraph',
+            content: [{ type: 'text', text: input.description }],
+          },
+        ],
+      },
+    },
+  };
+
+  if (input.labels && input.labels.length > 0) {
+    body.fields.labels = input.labels;
+  }
+
+  const url = `${JIRA_BASE_URL}/rest/api/3/issue`;
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: headers(),
+    body: JSON.stringify(body),
+  });
+
+  if (!res.ok) {
+    const errBody = await res.text();
+    console.error(`Jira create error: ${res.status} ${errBody}`);
+    return null;
+  }
+
+  const data = (await res.json()) as any;
+  return {
+    id: data.id,
+    key: data.key,
+    url: `${JIRA_BASE_URL}/browse/${data.key}`,
+  };
+}
+
+export { isConfigured };

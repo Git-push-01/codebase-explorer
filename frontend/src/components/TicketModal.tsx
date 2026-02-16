@@ -1,5 +1,7 @@
 import { useState, useCallback } from 'react';
 import type { Component, TicketType, TicketDraft } from '../types';
+import { useJira } from '../hooks/useJira';
+import { copyToClipboard } from '../utils/clipboard';
 
 interface Props {
   component: Component;
@@ -17,6 +19,10 @@ export default function TicketModal({ component, onClose }: Props) {
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [copied, setCopied] = useState(false);
+  const [created, setCreated] = useState<{ key: string; url: string } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const { creating, createTicket } = useJira();
 
   const buildDraft = useCallback((): TicketDraft => ({
     type: ticketType,
@@ -50,22 +56,24 @@ export default function TicketModal({ component, onClose }: Props) {
   }, [buildDraft]);
 
   const handleCopy = useCallback(async () => {
-    try {
-      await navigator.clipboard.writeText(buildMarkdown());
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    } catch {
-      // Fallback for older browsers
-      const textarea = document.createElement('textarea');
-      textarea.value = buildMarkdown();
-      document.body.appendChild(textarea);
-      textarea.select();
-      document.execCommand('copy');
-      document.body.removeChild(textarea);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    }
+    await copyToClipboard(buildMarkdown());
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
   }, [buildMarkdown]);
+
+  const handleCreate = useCallback(async () => {
+    if (!title.trim()) {
+      setError('Please enter a title');
+      return;
+    }
+    setError(null);
+    const result = await createTicket(buildDraft());
+    if (result.success && result.ticket) {
+      setCreated({ key: result.ticket.key, url: result.ticket.url });
+    } else {
+      setError(result.error || 'Failed to create ticket');
+    }
+  }, [title, buildDraft, createTicket]);
 
   const selectedTypeInfo = TICKET_TYPES.find((t) => t.value === ticketType)!;
 
@@ -153,29 +161,54 @@ export default function TicketModal({ component, onClose }: Props) {
         </div>
 
         {/* Actions */}
-        <div className="flex items-center justify-end gap-2 px-6 py-4 border-t border-gray-800 mt-2">
-          <button
-            type="button"
-            onClick={onClose}
-            className="px-4 py-2 text-sm text-gray-400 hover:text-white transition-colors"
-          >
-            Cancel
-          </button>
-          <button
-            type="button"
-            onClick={handleCopy}
-            className="px-4 py-2 bg-gray-700 hover:bg-gray-600 text-white text-sm rounded-lg transition-colors"
-          >
-            {copied ? '✓ Copied!' : 'Copy to Clipboard'}
-          </button>
-          <button
-            type="button"
-            disabled
-            title="Jira integration coming soon"
-            className="px-4 py-2 bg-blue-600/50 text-white/50 text-sm rounded-lg cursor-not-allowed"
-          >
-            Create in Jira
-          </button>
+        <div className="px-6 py-4 border-t border-gray-800 mt-2">
+          {created ? (
+            <div className="text-center py-2">
+              <p className="text-green-400 text-sm font-medium mb-1">Ticket created!</p>
+              <a href={created.url} target="_blank" rel="noreferrer" className="text-blue-400 text-sm hover:underline">
+                {created.key}
+              </a>
+              <button
+                type="button"
+                onClick={onClose}
+                className="block mx-auto mt-3 px-4 py-2 bg-gray-700 hover:bg-gray-600 text-white text-sm rounded-lg transition-colors"
+              >
+                Done
+              </button>
+            </div>
+          ) : (
+            <>
+              {error && <p className="text-red-400 text-xs mb-2">{error}</p>}
+              <div className="flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="px-4 py-2 text-sm text-gray-400 hover:text-white transition-colors"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={handleCopy}
+                  className="px-4 py-2 bg-gray-700 hover:bg-gray-600 text-white text-sm rounded-lg transition-colors"
+                >
+                  {copied ? '✓ Copied!' : 'Copy to Clipboard'}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleCreate}
+                  disabled={creating || !title.trim()}
+                  className={`px-4 py-2 text-white text-sm rounded-lg transition-colors ${
+                    creating || !title.trim()
+                      ? 'bg-blue-600/50 text-white/50 cursor-not-allowed'
+                      : 'bg-blue-600 hover:bg-blue-500'
+                  }`}
+                >
+                  {creating ? 'Creating…' : 'Create Ticket'}
+                </button>
+              </div>
+            </>
+          )}
         </div>
       </div>
     </div>

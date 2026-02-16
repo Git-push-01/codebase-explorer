@@ -167,3 +167,63 @@ export function getDependenciesOf(componentId: string): Component[] {
     .all(componentId);
   return rows.map(rowToComponent);
 }
+
+// ── Ticket creation (local SQLite) ─────────────────────────────────
+
+export interface CreateTicketLocal {
+  key: string;
+  summary: string;
+  status?: string;
+  assignee?: string;
+  priority?: string;
+  url: string;
+  componentId: string;
+}
+
+export function insertTicket(ticket: CreateTicketLocal): JiraTicket {
+  const db = getDb();
+  const id = `local-${Date.now()}`;
+  db.prepare(
+    `INSERT INTO jira_tickets (id, key, summary, status, assignee, priority, url, component_id, updated)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))`
+  ).run(
+    id,
+    ticket.key,
+    ticket.summary,
+    ticket.status || 'To Do',
+    ticket.assignee || '',
+    ticket.priority || 'Medium',
+    ticket.url,
+    ticket.componentId,
+  );
+  const row = db.prepare('SELECT * FROM jira_tickets WHERE id = ?').get(id);
+  return rowToTicket(row);
+}
+
+// ── Component insertion (for auto-discover) ────────────────────────
+
+export function insertComponent(component: Component): void {
+  const db = getDb();
+  db.prepare(
+    `INSERT OR IGNORE INTO components (id, name, type, description, repo_url, file_path, tech_stack, team_owner, status, last_updated, dependencies)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'), ?)`
+  ).run(
+    component.id,
+    component.name,
+    component.type,
+    component.description,
+    component.repoUrl,
+    component.filePath,
+    JSON.stringify(component.techStack),
+    component.teamOwner,
+    component.status,
+    JSON.stringify(component.dependencies),
+  );
+}
+
+export function insertEdge(source: string, target: string, relationship: string): void {
+  const db = getDb();
+  db.prepare(
+    `INSERT OR IGNORE INTO edges (source, target, relationship) VALUES (?, ?, ?)`
+  ).run(source, target, relationship);
+}

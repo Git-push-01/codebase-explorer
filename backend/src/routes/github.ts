@@ -5,7 +5,8 @@ const router = Router();
 
 // GET /api/github/repos/:owner/:repo
 router.get('/repos/:owner/:repo', async (req: Request, res: Response) => {
-  const { owner, repo } = req.params;
+  const owner = String(req.params.owner);
+  const repo = String(req.params.repo);
   try {
     if (!process.env.GITHUB_TOKEN) {
       // Return mock data when no token configured
@@ -31,7 +32,8 @@ router.get('/repos/:owner/:repo', async (req: Request, res: Response) => {
 
 // GET /api/github/repos/:owner/:repo/commits
 router.get('/repos/:owner/:repo/commits', async (req: Request, res: Response) => {
-  const { owner, repo } = req.params;
+  const owner = String(req.params.owner);
+  const repo = String(req.params.repo);
   const count = parseInt(String(req.query.count)) || 10;
   try {
     if (!process.env.GITHUB_TOKEN) {
