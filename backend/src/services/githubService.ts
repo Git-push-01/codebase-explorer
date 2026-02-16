@@ -308,3 +308,87 @@ export async function findFilesByName(
     return basename.includes(lower);
   });
 }
+
+// ── Git blame — get last commit info for a file ──────────────────────
+
+export interface BlameInfo {
+  lastCommitSha: string;
+  lastCommitMessage: string;
+  lastCommitAuthor: string;
+  lastCommitDate: string;
+  lastCommitUrl: string;
+}
+
+export async function getFileBlame(
+  owner: string,
+  repo: string,
+  filePath: string,
+  ref?: string
+): Promise<BlameInfo | null> {
+  const client = getOctokit();
+  try {
+    const params: any = { owner, repo, path: filePath, per_page: 1 };
+    if (ref) params.sha = ref;
+    const { data } = await client.rest.repos.listCommits(params);
+    if (data.length > 0) {
+      const c = data[0];
+      return {
+        lastCommitSha: c.sha.substring(0, 7),
+        lastCommitMessage: (c.commit.message || '').split('\n')[0],
+        lastCommitAuthor: c.commit.author?.name || c.author?.login || 'Unknown',
+        lastCommitDate: c.commit.author?.date || '',
+        lastCommitUrl: c.html_url,
+      };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+// ── Repo metadata for inspect results ────────────────────────────────
+
+export interface RepoMeta {
+  repoName: string;
+  repoFullName: string;
+  repoOwner: string;
+  repoUrl: string;
+  description: string;
+  language: string;
+  defaultBranch: string;
+}
+
+export async function getRepoMeta(owner: string, repo: string): Promise<RepoMeta> {
+  const client = getOctokit();
+  const { data } = await client.rest.repos.get({ owner, repo });
+  return {
+    repoName: data.name,
+    repoFullName: data.full_name,
+    repoOwner: data.owner?.login || owner,
+    repoUrl: data.html_url,
+    description: data.description || '',
+    language: data.language || 'Unknown',
+    defaultBranch: data.default_branch,
+  };
+}
+
+// ── Match file path to CODEOWNERS to find team ───────────────────────
+
+export function matchCodeOwner(filePath: string, codeowners: CodeOwnerEntry[]): string[] {
+  // Walk from last entry to first (later entries take priority in CODEOWNERS)
+  for (let i = codeowners.length - 1; i >= 0; i--) {
+    const entry = codeowners[i];
+    const pattern = entry.pattern;
+    // Simple glob matching: * matches anything, ** matches dirs, / prefix = root
+    if (pattern === '*') return entry.owners;
+    // Remove leading /
+    const cleanPattern = pattern.startsWith('/') ? pattern.slice(1) : pattern;
+    if (filePath.startsWith(cleanPattern.replace('*', ''))
+      || filePath.includes(cleanPattern.replace('**/', '').replace('*', ''))
+      || (cleanPattern.endsWith('*') && filePath.startsWith(cleanPattern.slice(0, -1)))
+    ) {
+      return entry.owners;
+    }
+  }
+  return [];
+}

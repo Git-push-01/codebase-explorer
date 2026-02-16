@@ -528,6 +528,48 @@
       color: #484f58;
       text-align: center;
     }
+    .ce-it-repo {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 5px 12px;
+      background: #161b22;
+      border-bottom: 1px solid #21262d;
+      font-size: 11px;
+    }
+    .ce-it-repo-link {
+      color: #58a6ff; text-decoration: none; font-weight: 600;
+    }
+    .ce-it-repo-link:hover { text-decoration: underline; }
+    .ce-it-repo-lang {
+      background: #1a2332; color: #79c0ff;
+      padding: 1px 5px; border-radius: 3px;
+      font-size: 9px; font-weight: 600;
+    }
+    .ce-it-repo-owner { color: #8b949e; }
+    .ce-it-blame {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 3px 12px;
+      font-size: 10px;
+      color: #8b949e;
+    }
+    .ce-it-blame strong { color: #c9d1d9; }
+    .ce-it-blame-msg {
+      color: #6e7681;
+      font-style: italic;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      max-width: 240px;
+    }
+    .ce-it-team {
+      padding: 3px 12px;
+      font-size: 10px;
+      color: #79c0ff;
+      font-weight: 600;
+    }
     .ce-inspect-banner {
       position: fixed; top: 0; left: 50%; transform: translateX(-50%);
       z-index: 2147483647;
@@ -666,7 +708,7 @@
     const cacheKey = `${info.componentName || ''}|${info.classNames.join(',')}|${info.textContent?.substring(0,20) || ''}`;
     if (inspectCache.has(cacheKey)) {
       const cached = inspectCache.get(cacheKey);
-      renderInspectTooltip(info, cached.results, cached.sourceBranch);
+      renderInspectTooltip(info, cached.results, cached.sourceBranch, cached.repoMeta);
       return;
     }
 
@@ -688,8 +730,9 @@
       const json = await res.json();
       const results = json.success ? json.data.results : [];
       const sourceBranch = json.data?.sourceBranch || 'main';
-      inspectCache.set(cacheKey, { results, sourceBranch });
-      renderInspectTooltip(info, results, sourceBranch);
+      const repoMeta = json.data?.repoMeta || null;
+      inspectCache.set(cacheKey, { results, sourceBranch, repoMeta });
+      renderInspectTooltip(info, results, sourceBranch, repoMeta);
     } catch (err) {
       inspectTooltip.innerHTML = `
         <div class="ce-it-header">
@@ -700,7 +743,7 @@
     }
   }
 
-  function renderInspectTooltip(info, results, sourceBranch) {
+  function renderInspectTooltip(info, results, sourceBranch, repoMeta) {
     const branch = sourceBranch || 'main';
     let header = '<div class="ce-it-header">';
     if (info.componentName) {
@@ -711,6 +754,16 @@
     header += `<span class="ce-it-branch">🌿 ${escHtml(branch)}</span>`;
     header += '</div>';
 
+    // Repo info row
+    let repoRow = '';
+    if (repoMeta) {
+      repoRow = `<div class="ce-it-repo">`;
+      repoRow += `<a href="${escHtml(repoMeta.repoUrl)}" target="_blank" class="ce-it-repo-link">📦 ${escHtml(repoMeta.repoFullName)}</a>`;
+      repoRow += `<span class="ce-it-repo-lang">${escHtml(repoMeta.language)}</span>`;
+      repoRow += `<span class="ce-it-repo-owner">👤 ${escHtml(repoMeta.repoOwner)}</span>`;
+      repoRow += '</div>';
+    }
+
     let body = '<div class="ce-it-body">';
 
     if (results.length === 0) {
@@ -720,6 +773,22 @@
         const fileBranch = r.branch || branch;
         const githubUrl = r.htmlUrl || `https://github.com/${inspectOwner}/${inspectRepo}/blob/${fileBranch}/${r.filePath}`;
         body += `<div class="ce-it-file">📄 <a class="ce-it-filepath" href="${escHtml(githubUrl)}" target="_blank">${escHtml(r.filePath)}</a></div>`;
+
+        // Blame info
+        if (r.blame) {
+          const when = r.blame.lastCommitDate ? ceTimeAgo(r.blame.lastCommitDate) : '';
+          body += `<div class="ce-it-blame">`;
+          body += `<span>✏️ <strong>${escHtml(r.blame.lastCommitAuthor)}</strong>`;
+          if (when) body += ` · ${when}`;
+          body += `</span>`;
+          body += `<span class="ce-it-blame-msg">${escHtml(r.blame.lastCommitMessage.substring(0, 50))}${r.blame.lastCommitMessage.length > 50 ? '…' : ''}</span>`;
+          body += '</div>';
+        }
+
+        // Team owners
+        if (r.teamOwners && r.teamOwners.length > 0) {
+          body += `<div class="ce-it-team">👥 ${r.teamOwners.map(o => escHtml(o)).join(', ')}</div>`;
+        }
 
         if (r.snippets && r.snippets.length > 0) {
           body += '<div class="ce-it-code">';
@@ -738,7 +807,22 @@
 
     const footer = `<div class="ce-it-footer">${inspectOwner}/${inspectRepo} · ${escHtml(branch)} branch · ${results.length} file(s) found</div>`;
 
-    inspectTooltip.innerHTML = header + body + footer;
+    inspectTooltip.innerHTML = header + repoRow + body + footer;
+  }
+
+  function ceTimeAgo(dateStr) {
+    const now = Date.now();
+    const then = new Date(dateStr).getTime();
+    const diffMs = now - then;
+    const mins = Math.floor(diffMs / 60000);
+    if (mins < 60) return mins + 'm ago';
+    const hrs = Math.floor(mins / 60);
+    if (hrs < 24) return hrs + 'h ago';
+    const days = Math.floor(hrs / 24);
+    if (days < 30) return days + 'd ago';
+    const months = Math.floor(days / 30);
+    if (months < 12) return months + 'mo ago';
+    return Math.floor(months / 12) + 'y ago';
   }
 
   function extractElementInfo(el) {

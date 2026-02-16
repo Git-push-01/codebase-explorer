@@ -10,6 +10,9 @@ import {
   getRepoTree,
   detectSourceBranch,
   listBranches,
+  getFileBlame,
+  getRepoMeta,
+  matchCodeOwner,
 } from '../services/githubService';
 
 const router = Router();
@@ -149,6 +152,12 @@ router.post('/inspect', async (req: Request, res: Response) => {
     // Auto-detect the source branch (skip minified deploy branches)
     const sourceBranch = branch || await detectSourceBranch(owner, repo);
     const results: any[] = [];
+
+    // Fetch repo metadata and CODEOWNERS in parallel (used for all results)
+    const [repoMeta, codeowners] = await Promise.all([
+      getRepoMeta(owner, repo),
+      getCodeOwners(owner, repo),
+    ]);
 
     // 1. If we have a React component name, find files matching it on the source branch
     if (componentName) {
@@ -317,11 +326,26 @@ router.post('/inspect', async (req: Request, res: Response) => {
       }
     }
 
+    // ── Enrich results with blame info and team ownership ──
+    for (const result of results) {
+      // Get last commit info for the file (blame)
+      const blame = await getFileBlame(owner, repo, result.filePath, sourceBranch);
+      if (blame) {
+        result.blame = blame;
+      }
+      // Match file path to CODEOWNERS
+      const owners = matchCodeOwner(result.filePath, codeowners);
+      if (owners.length > 0) {
+        result.teamOwners = owners;
+      }
+    }
+
     res.json({
       success: true,
       data: {
         query: { componentName, className, tagName, textContent },
         sourceBranch,
+        repoMeta,
         results,
       },
     });

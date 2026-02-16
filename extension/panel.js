@@ -196,6 +196,7 @@ async function lookupSource(info) {
 
     const json = await res.json();
     const sourceBranch = json.data?.sourceBranch || 'main';
+    const repoMeta = json.data?.repoMeta || null;
 
     if (!json.success || !json.data.results.length) {
       contentEl.innerHTML = `
@@ -211,7 +212,7 @@ async function lookupSource(info) {
       return;
     }
 
-    renderResults(json.data.results, info, sourceBranch);
+    renderResults(json.data.results, info, sourceBranch, repoMeta);
   } catch (err) {
     contentEl.innerHTML = `
       <div class="state-msg">
@@ -224,8 +225,21 @@ async function lookupSource(info) {
 
 // ── Render source code results ───────────────────────────────────────
 
-function renderResults(results, info, sourceBranch) {
-  let html = `<div class="branch-banner">
+function renderResults(results, info, sourceBranch, repoMeta) {
+  // Repo info banner
+  let html = '<div class="repo-meta-banner">';
+  if (repoMeta) {
+    html += `<a class="repo-link" href="${esc(repoMeta.repoUrl)}" target="_blank">📦 ${esc(repoMeta.repoFullName)}</a>`;
+    html += `<span class="meta-sep">·</span>`;
+    html += `<span class="meta-lang">${esc(repoMeta.language)}</span>`;
+    html += `<span class="meta-sep">·</span>`;
+    html += `<span class="meta-owner">👤 ${esc(repoMeta.repoOwner)}</span>`;
+  } else {
+    html += `<span>📦 ${esc(owner)}/${esc(repo)}</span>`;
+  }
+  html += '</div>';
+
+  html += `<div class="branch-banner">
     <span class="branch-icon">🌿</span>
     Source from <strong>${esc(sourceBranch)}</strong> branch
     <span style="color:#8b949e;margin-left:8px">${results.length} file${results.length !== 1 ? 's' : ''} found</span>
@@ -249,6 +263,24 @@ function renderResults(results, info, sourceBranch) {
       <a class="result-path" href="${esc(githubUrl)}" target="_blank">📄 ${esc(result.filePath)}</a>
       <span class="result-match-type ${matchClass}">${matchLabel}</span>
     </div>`;
+
+    // Blame & team info
+    if (result.blame || result.teamOwners) {
+      html += '<div class="result-meta">';
+      if (result.blame) {
+        const when = result.blame.lastCommitDate ? timeAgo(result.blame.lastCommitDate) : '';
+        html += `<span class="meta-blame" title="${esc(result.blame.lastCommitMessage)}">`;
+        html += `✏️ <strong>${esc(result.blame.lastCommitAuthor)}</strong>`;
+        if (when) html += ` · ${when}`;
+        html += ` · <a href="${esc(result.blame.lastCommitUrl)}" target="_blank" style="color:#58a6ff;text-decoration:none">${esc(result.blame.lastCommitSha)}</a>`;
+        html += `</span>`;
+        html += `<span class="meta-commit-msg" title="${esc(result.blame.lastCommitMessage)}">${esc(result.blame.lastCommitMessage.substring(0, 60))}${result.blame.lastCommitMessage.length > 60 ? '…' : ''}</span>`;
+      }
+      if (result.teamOwners && result.teamOwners.length > 0) {
+        html += `<span class="meta-team">👥 ${result.teamOwners.map(o => esc(o)).join(', ')}</span>`;
+      }
+      html += '</div>';
+    }
 
     // Show code snippets
     if (result.snippets && result.snippets.length > 0) {
@@ -306,4 +338,20 @@ function esc(str) {
   const d = document.createElement('div');
   d.textContent = str || '';
   return d.innerHTML;
+}
+
+function timeAgo(dateStr) {
+  const now = Date.now();
+  const then = new Date(dateStr).getTime();
+  const diffMs = now - then;
+  const mins = Math.floor(diffMs / 60000);
+  if (mins < 60) return `${mins}m ago`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `${hrs}h ago`;
+  const days = Math.floor(hrs / 24);
+  if (days < 30) return `${days}d ago`;
+  const months = Math.floor(days / 30);
+  if (months < 12) return `${months}mo ago`;
+  const years = Math.floor(months / 12);
+  return `${years}y ago`;
 }
