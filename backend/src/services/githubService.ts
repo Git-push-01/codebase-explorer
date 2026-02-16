@@ -104,7 +104,10 @@ function parseCodeOwners(content: string): CodeOwnerEntry[] {
 export async function getRepoTree(owner: string, repo: string): Promise<string[]> {
   const client = getOctokit();
   try {
-    const { data: refData } = await client.rest.git.getRef({ owner, repo, ref: 'heads/main' });
+    // Get the default branch dynamically instead of assuming 'main'
+    const { data: repoData } = await client.rest.repos.get({ owner, repo });
+    const defaultBranch = repoData.default_branch;
+    const { data: refData } = await client.rest.git.getRef({ owner, repo, ref: `heads/${defaultBranch}` });
     const sha = refData.object.sha;
     const { data: treeData } = await client.rest.git.getTree({ owner, repo, tree_sha: sha, recursive: 'true' });
     return treeData.tree
